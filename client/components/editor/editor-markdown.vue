@@ -110,6 +110,26 @@
               v-btn.animated.fadeIn.wait-p2s(icon, tile, v-on='on', @click='previewShown = !previewShown').mx-0
                 v-icon mdi-book-open-outline
             span {{$t('editor:markup.togglePreviewPane')}}
+    // Mention suggestions dropdown
+    v-menu(
+      v-model='mentionMenuShown'
+      :position-x='mentionAnchor.left'
+      :position-y='mentionAnchor.top'
+      absolute
+      offset-y
+      max-width='320'
+    )
+      v-list
+        v-list-item(
+          v-for='user in mentionResults'
+          :key='user.id'
+          @click='insertMention(user)'
+        )
+          v-list-item-avatar()
+            v-icon mdi-account-circle
+          v-list-item-content
+            v-list-item-title {{ user.name }}
+            v-list-item-subtitle {{ user.email }}
     .editor-markdown-main
       .editor-markdown-sidebar
         v-tooltip(right, color='teal')
@@ -387,7 +407,12 @@ export default {
       previewHTML: '',
       helpShown: false,
       spellModeActive: false,
-      insertLinkDialog: false
+      insertLinkDialog: false,
+
+      mentionMenuShown: false,
+      mentionAnchor: { left: 0, top: 0 }, // where to show the menu
+      mentionQuery: '',
+      mentionResults: []
     }
   },
   computed: {
@@ -721,6 +746,86 @@ export default {
       markerElm.className = 'CodeMirror-buttonmarker'
       markerElm.addEventListener('click', action)
       this.cm.markText(from, to, { replacedWith: markerElm, __kind: kind })
+    },
+    /**
+     * User mentioning logic 
+     */
+    onEditorInputRead (cm, change) {
+      const cursor = cm.getCursor()
+      const lineText = cm.getLine(cursor.line).slice(0, cursor.ch)
+
+      // Find last "@something" before cursor
+      const match = /@([^\s@]*)$/.exec(lineText)
+      if (!match) {
+        this.closeMentionMenu()
+        return
+      }
+
+      this.mentionQuery = match[1] // text after @
+      this.updateMentionMenuPosition()
+      this.fetchMentionResults(this.mentionQuery)
+    },
+    updateMentionMenuPosition () {
+      const coords = this.cm.cursorCoords()
+      this.mentionAnchor = { left: coords.left, top: coords.bottom }
+      this.mentionMenuShown = true
+    },
+    closeMentionMenu () {
+      this.mentionMenuShown = false
+      this.mentionQuery = ''
+      this.mentionResults = []
+    },
+    async fetchMentionResults (query) {
+      if (!query || query.length < 1) {
+        this.mentionResults = []
+        return
+      }
+      try {
+        const res = await this.$apollo.query({
+          query: gql`
+            query EditorUserSearch($query: String!) {
+              users {
+                search(query: $query) {
+                  id
+                  name
+                  email
+                }
+              }
+            }
+          `,
+          variables: { query },
+          fetchPolicy: 'network-only'
+        })
+        this.mentionResults = (res.data.users && res.data.users.search) || []
+      } catch (err) {
+        console.error('User search failed', err)
+        this.mentionResults = []
+      }
+    },
+    
+    insertMention (user) {
+      const cm = this.cm
+      const cursor = cm.getCursor()
+      const line = cm.getLine(cursor.line)
+
+      // Remove the "@partial" that triggered the menu
+      const before = line.slice(0, cursor.ch)
+      const after = line.slice(cursor.ch)
+      const cleanedBefore = before.replace(/@([^\s@]*)$/, '')
+
+      const mentionMarkdown = `@[${user.name}](user:${user.id})`
+
+      cm.replaceRange(
+        cleanedBefore + mentionMarkdown + ' ' + after,
+        { line: cursor.line, ch: 0 },
+        { line: cursor.line, ch: line.length }
+      )
+
+      // Move cursor after the mention
+      const newCh = (cleanedBefore + mentionMarkdown + ' ').length
+      cm.setCursor({ line: cursor.line, ch: newCh })
+
+      this.closeMentionMenu()
     }
   },
   mounted() {
@@ -761,6 +866,7 @@ export default {
       this.$store.set('editor/content', c.getValue())
       this.onCmInput(this.$store.get('editor/content'))
     })
+    this.cm.on('inputRead', this.onEditorInputRead)
     if (this.$vuetify.breakpoint.mdAndUp) {
       this.cm.setSize(null, 'calc(100vh - 112px - 24px)')
     } else {
