@@ -13,7 +13,33 @@
       :background-color='$vuetify.theme.dark ? `grey darken-5` : `white`'
       v-if='permissions.write'
       :aria-label='$t(`common:comments.fieldContent`)'
+      ref='newCommentInput'
+      @keyup.native='onNewCommentKeyup'
+      @click.native='onNewCommentKeyup'
+      @keydown.native='onNewCommentKeydown'
     )
+    //- Mention suggestions dropdown (new comment)
+    v-menu(
+      v-model='mentionMenuShown'
+      :position-x='mentionAnchor.left'
+      :position-y='mentionAnchor.top'
+      absolute
+      offset-y
+      max-width='320'
+    )
+      v-list(dense)
+        v-list-item(
+          v-for='user in mentionResults'
+          :key='user.id'
+          @mousedown.prevent
+          @click='insertMentionIntoNewComment(user)'
+        )
+          v-list-item-avatar
+            v-icon mdi-account-circle
+          v-list-item-content
+            v-list-item-title {{ user.name }}
+            //- Caution: email is often sensitive
+            v-list-item-subtitle {{ user.email }}
     v-row.mt-2(dense, v-if='!isAuthenticated && permissions.write')
       v-col(cols='12', lg='6')
         v-text-field(
@@ -157,7 +183,12 @@ export default {
         duration: 1500,
         offset: 0,
         easing: 'easeInOutCubic'
-      }
+      },
+      mentionMenuShown: false,
+      mentionAnchor: { left: 0, top: 0 },
+      mentionQuery: '',
+      mentionResults: [],
+      mentionDebounce: null
     }
   },
   computed: {
@@ -221,6 +252,8 @@ export default {
      * Post New Comment
      */
     async postComment () {
+      this.closeMentionMenu()
+
       let rules = {
         comment: {
           presence: {
@@ -493,7 +526,118 @@ export default {
       }
       this.isBusy = false
       this.$store.commit(`loadingStop`, 'comments-delete')
+    },
+
+    getNewCommentTextarea () {
+      // Vuetify v-textarea exposes the real element as $refs.input
+      const cmp = this.$refs.newCommentInput
+      return (cmp && cmp.$refs && cmp.$refs.input) ? cmp.$refs.input : null
+    },
+
+    onNewCommentKeydown (e) {
+      if (e.key === 'Escape' && this.mentionMenuShown) {
+        this.closeMentionMenu()
+        e.stopPropagation()
+      }
+    },
+
+    onNewCommentKeyup () {
+      const ta = this.getNewCommentTextarea()
+      if (!ta) return
+
+      const caret = ta.selectionStart
+      const beforeCaret = this.newcomment.slice(0, caret)
+
+      // last "@something" right before caret
+      const match = /@([^\s@]*)$/.exec(beforeCaret)
+      if (!match) {
+        this.closeMentionMenu()
+        return
+      }
+
+      this.mentionQuery = match[1] || ''
+      this.updateMentionMenuPosition()
+      this.fetchMentionResultsDebounced(this.mentionQuery)
+    },
+
+    updateMentionMenuPosition () {
+      const ta = this.getNewCommentTextarea()
+      if (!ta) return
+
+      const rect = ta.getBoundingClientRect()
+      this.mentionAnchor = {
+        left: rect.left + window.pageXOffset + 12,
+        top: rect.bottom + window.pageYOffset
+      }
+      this.mentionMenuShown = true
+    },
+
+    closeMentionMenu () {
+      this.mentionMenuShown = false
+      this.mentionQuery = ''
+      this.mentionResults = []
+    },
+
+    fetchMentionResultsDebounced (query) {
+      clearTimeout(this.mentionDebounce)
+      this.mentionDebounce = setTimeout(() => {
+        this.fetchMentionResults(query)
+      }, 150)
+    },
+
+    async fetchMentionResults (query) {
+      if (!query || query.length < 1) {
+        this.mentionResults = []
+        return
+      }
+
+      try {
+        const res = await this.$apollo.query({
+          query: gql`
+            query CommentUserSearch($query: String!) {
+              users {
+                search(query: $query) {
+                  id
+                  name
+                  email
+                }
+              }
+            }
+          `,
+          variables: { query },
+          fetchPolicy: 'network-only'
+        })
+
+        this.mentionResults = (res.data.users && res.data.users.search) || []
+      } catch (err) {
+        console.error('User search failed', err)
+        this.mentionResults = []
+      }
+    },
+
+    insertMentionIntoNewComment (user) {
+      const ta = this.getNewCommentTextarea()
+      if (!ta) return
+
+      const caret = ta.selectionStart
+      const before = this.newcomment.slice(0, caret)
+      const after = this.newcomment.slice(caret)
+
+      // Remove the "@partial" that triggered it
+      const cleanedBefore = before.replace(/@([^\s@]*)$/, '')
+
+      const inserted = `@[${user.name}](/user:${user.id})`
+
+      this.newcomment = cleanedBefore + inserted + after
+      this.closeMentionMenu()
+
+      this.$nextTick(() => {
+        ta.focus()
+        const pos = (cleanedBefore + inserted).length
+        ta.setSelectionRange(pos, pos)
+      })
     }
+
   }
 }
 </script>
