@@ -24,6 +24,11 @@ type UserQuery {
     query: String!
   ): [UserMinimal] @auth(requires: ["write:groups", "manage:groups", "write:users", "manage:users", "manage:system"])
 
+  searchMentions(
+    query: String!,
+    limit: Int = 10
+  ): [UserMentionResult]!
+
   single(
     id: Int!
   ): User @auth(requires: ["manage:users", "manage:system"])
@@ -129,6 +134,11 @@ type UserMinimal {
   isActive: Boolean!
   createdAt: Date!
   lastLoginAt: Date
+}
+
+type UserMentionResult {
+  id: Int!
+  name: String!
 }
 
 type User {

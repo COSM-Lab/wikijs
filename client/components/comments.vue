@@ -39,7 +39,7 @@
           v-list-item-content
             v-list-item-title {{ user.name }}
             //- Caution: email is often sensitive
-            v-list-item-subtitle {{ user.email }}
+            //- v-list-item-subtitle {{ user.email }}
     v-row.mt-2(dense, v-if='!isAuthenticated && permissions.write')
       v-col(cols='12', lg='6')
         v-text-field(
@@ -527,7 +527,9 @@ export default {
       this.isBusy = false
       this.$store.commit(`loadingStop`, 'comments-delete')
     },
-
+    /**
+     * User mentioning
+     */
     getNewCommentTextarea () {
       // Vuetify v-textarea exposes the real element as $refs.input
       const cmp = this.$refs.newCommentInput
@@ -596,10 +598,9 @@ export default {
           query: gql`
             query CommentUserSearch($query: String!) {
               users {
-                search(query: $query) {
+                searchMentions(query: $query) {
                   id
                   name
-                  email
                 }
               }
             }
@@ -607,8 +608,7 @@ export default {
           variables: { query },
           fetchPolicy: 'network-only'
         })
-
-        this.mentionResults = (res.data.users && res.data.users.search) || []
+        this.mentionResults = _.get(res, 'data.users.searchMentions', [])
       } catch (err) {
         console.error('User search failed', err)
         this.mentionResults = []

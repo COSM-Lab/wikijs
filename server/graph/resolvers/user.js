@@ -59,6 +59,24 @@ module.exports = {
         .whereNotNull('lastLoginAt')
         .orderBy('lastLoginAt', 'desc')
         .limit(10)
+    },
+    async searchMentions (obj, args, context) {
+      const search = _.trim(_.get(args, 'query', ''))
+
+      const limit = 5
+      const qLower = search.toLowerCase()
+
+      const results = await WIKI.models.users.query()
+        .select('id', 'name')
+        .where('isActive', true)
+        .whereNotIn('id', [2]) // guest
+        .andWhere(builder => {
+          builder.whereRaw('LOWER(name) LIKE ?', [`%${qLower}%`])
+        })
+        .orderBy('name', 'asc')
+        .limit(limit)
+
+      return results
     }
   },
   UserMutation: {

@@ -783,12 +783,11 @@ export default {
       try {
         const res = await this.$apollo.query({
           query: gql`
-            query EditorUserSearch($query: String!) {
+            query MentionLookup($query: String!) {
               users {
-                search(query: $query) {
+                searchMentions(query: $query) {
                   id
                   name
-                  email
                 }
               }
             }
@@ -796,7 +795,7 @@ export default {
           variables: { query },
           fetchPolicy: 'network-only'
         })
-        this.mentionResults = (res.data.users && res.data.users.search) || []
+        this.mentionResults = _.get(res, 'data.users.searchMentions', [])
       } catch (err) {
         console.error('User search failed', err)
         this.mentionResults = []
