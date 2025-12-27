@@ -110,6 +110,29 @@
               v-btn.animated.fadeIn.wait-p2s(icon, tile, v-on='on', @click='previewShown = !previewShown').mx-0
                 v-icon mdi-book-open-outline
             span {{$t('editor:markup.togglePreviewPane')}}
+    // Mention suggestions dropdown
+    v-menu(
+      v-model='mentionMenuShown'
+      :position-x='mentionAnchor.left'
+      :position-y='mentionAnchor.top'
+      absolute
+      offset-y
+      max-width='320'
+    )
+      v-list
+        v-list-item(
+          v-for='(user,i) in mentionResults'
+          :key='user.id'
+          :input-value="i === mentionActiveIndex"
+          @click='insertMention(user)'
+          @mouseenter="mentionActiveIndex = i"
+          @mousedown.prevent
+        )
+          v-list-item-avatar()
+            v-icon mdi-account-circle
+          v-list-item-content
+            v-list-item-title {{ user.name }}
+            //- v-list-item-subtitle {{ user.email }}
     .editor-markdown-main
       .editor-markdown-sidebar
         v-tooltip(right, color='teal')
@@ -387,7 +410,13 @@ export default {
       previewHTML: '',
       helpShown: false,
       spellModeActive: false,
-      insertLinkDialog: false
+      insertLinkDialog: false,
+
+      mentionMenuShown: false,
+      mentionAnchor: { left: 0, top: 0 }, // where to show the menu
+      mentionQuery: '',
+      mentionResults: [],
+      mentionActiveIndex: 0
     }
   },
   computed: {
@@ -403,6 +432,17 @@ export default {
     activeModal: sync('editor/activeModal')
   },
   watch: {
+    mentionResults () {
+      // whenever results refresh, highlight first item
+      this.mentionActiveIndex = 0
+      this.$nextTick(this.scrollActiveMentionIntoView)
+    },
+    mentionMenuShown (v) {
+      if (v) {
+        this.mentionActiveIndex = 0
+        this.$nextTick(this.scrollActiveMentionIntoView)
+      }
+    },
     previewShown (newValue, oldValue) {
       if (newValue && !oldValue) {
         this.$nextTick(() => {
@@ -721,6 +761,132 @@ export default {
       markerElm.className = 'CodeMirror-buttonmarker'
       markerElm.addEventListener('click', action)
       this.cm.markText(from, to, { replacedWith: markerElm, __kind: kind })
+    },
+
+    /**
+     * User mentioning logic 
+     * 
+     * IMPORTANT: as of right now, wikijs does not provide profile view, so there is no link
+     * included in the mentionMarkdown. Whenever the profiles and links to them are implemented,
+     * just add a proper link to the mentionMarkdown const (see insertMention), and change mentions.scss.
+     */
+    onEditorKeydown (cm, e) {
+      // consume Up/Down/Enter/Tab/Esc when mention menu is open
+      this.handleMentionKeydown(e, this.insertMention)
+    },
+    handleMentionKeydown (e, pickFn) {
+      if (!this.mentionMenuShown) return false
+      const n = (this.mentionResults || []).length
+      // allow Esc even if list empty
+      if (e.key === 'Escape') {
+        this.closeMentionMenu()
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (!n) return false
+      if (e.key === 'ArrowDown') {
+        this.mentionActiveIndex = (this.mentionActiveIndex + 1) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (e.key === 'ArrowUp') {
+        this.mentionActiveIndex = (this.mentionActiveIndex - 1 + n) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const u = this.mentionResults[this.mentionActiveIndex]
+        if (u) pickFn(u)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      return false
+    },
+    scrollActiveMentionIntoView () {
+      const items = this.$refs.mentionItem
+      const el = Array.isArray(items) ? items[this.mentionActiveIndex]?.$el : null
+      if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
+    },
+    onEditorInputRead (cm, change) {
+      const cursor = cm.getCursor()
+      const lineText = cm.getLine(cursor.line).slice(0, cursor.ch)
+
+      // Find last "@something" before cursor
+      const match = /@([^\s@]*)$/.exec(lineText)
+      if (!match) {
+        this.closeMentionMenu()
+        return
+      }
+
+      this.mentionQuery = match[1] // text after @
+      this.updateMentionMenuPosition()
+      this.fetchMentionResults(this.mentionQuery)
+    },
+    updateMentionMenuPosition () {
+      const coords = this.cm.cursorCoords()
+      this.mentionAnchor = { left: coords.left, top: coords.bottom }
+      this.mentionMenuShown = true
+    },
+    closeMentionMenu () {
+      this.mentionMenuShown = false
+      this.mentionQuery = ''
+      this.mentionResults = []
+    },
+    async fetchMentionResults (query) {
+      if (!query || query.length < 1) {
+        this.mentionResults = []
+        return
+      }
+      try {
+        const res = await this.$apollo.query({
+          query: gql`
+            query MentionLookup($query: String!) {
+              users {
+                searchMentions(query: $query) {
+                  id
+                  name
+                }
+              }
+            }
+          `,
+          variables: { query },
+          fetchPolicy: 'network-only'
+        })
+        this.mentionResults = _.get(res, 'data.users.searchMentions', [])
+      } catch (err) {
+        console.error('User search failed', err)
+        this.mentionResults = []
+      }
+    },
+    insertMention (user) {
+      const cm = this.cm
+      const cursor = cm.getCursor()
+      const line = cm.getLine(cursor.line)
+
+      // Remove the "@partial" that triggered the menu
+      const before = line.slice(0, cursor.ch)
+      const after = line.slice(cursor.ch)
+      const cleanedBefore = before.replace(/@([^\s@]*)$/, '')
+
+      const mentionMarkdown = `[@${user.name}](/user:${user.id})`
+
+      cm.replaceRange(
+        cleanedBefore + mentionMarkdown + ' ' + after,
+        { line: cursor.line, ch: 0 },
+        { line: cursor.line, ch: line.length }
+      )
+
+      // Move cursor after the mention
+      const newCh = (cleanedBefore + mentionMarkdown + ' ').length
+      cm.setCursor({ line: cursor.line, ch: newCh })
+
+      this.closeMentionMenu()
     }
   },
   mounted() {
@@ -761,6 +927,8 @@ export default {
       this.$store.set('editor/content', c.getValue())
       this.onCmInput(this.$store.get('editor/content'))
     })
+    this.cm.on('inputRead', this.onEditorInputRead)
+    this.cm.on('keydown', this.onEditorKeydown)
     if (this.$vuetify.breakpoint.mdAndUp) {
       this.cm.setSize(null, 'calc(100vh - 112px - 24px)')
     } else {
@@ -856,6 +1024,7 @@ export default {
   },
   beforeDestroy() {
     this.$root.$off('editorInsert')
+    this.cm.off('keydown', this.onEditorKeydown)
   }
 }
 </script>
