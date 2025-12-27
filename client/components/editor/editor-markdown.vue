@@ -129,7 +129,7 @@
             v-icon mdi-account-circle
           v-list-item-content
             v-list-item-title {{ user.name }}
-            v-list-item-subtitle {{ user.email }}
+            //- v-list-item-subtitle {{ user.email }}
     .editor-markdown-main
       .editor-markdown-sidebar
         v-tooltip(right, color='teal')
@@ -747,8 +747,13 @@ export default {
       markerElm.addEventListener('click', action)
       this.cm.markText(from, to, { replacedWith: markerElm, __kind: kind })
     },
+
     /**
      * User mentioning logic 
+     * 
+     * IMPORTANT: as of right now, wikijs does not provide profile view, so there is no link
+     * included in the mentionMarkdown. Whenever the profiles and links to them are implemented,
+     * just add a proper link to the mentionMarkdown const (see insertMention), and change mentions.scss.
      */
     onEditorInputRead (cm, change) {
       const cursor = cm.getCursor()
@@ -801,7 +806,6 @@ export default {
         this.mentionResults = []
       }
     },
-    
     insertMention (user) {
       const cm = this.cm
       const cursor = cm.getCursor()
@@ -812,7 +816,7 @@ export default {
       const after = line.slice(cursor.ch)
       const cleanedBefore = before.replace(/@([^\s@]*)$/, '')
 
-      const mentionMarkdown = `@[${user.name}](user:${user.id})`
+      const mentionMarkdown = `[@${user.name}](/user:${user.id})`
 
       cm.replaceRange(
         cleanedBefore + mentionMarkdown + ' ' + after,

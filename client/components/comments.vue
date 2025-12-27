@@ -529,6 +529,8 @@ export default {
     },
     /**
      * User mentioning
+     * 
+     * See `user mentioning logic` section in the editor-markdown for more info
      */
     getNewCommentTextarea () {
       // Vuetify v-textarea exposes the real element as $refs.input
@@ -626,7 +628,7 @@ export default {
       // Remove the "@partial" that triggered it
       const cleanedBefore = before.replace(/@([^\s@]*)$/, '')
 
-      const inserted = `@[${user.name}](/user:${user.id})`
+      const inserted = `[@${user.name}](/user:${user.id})`
 
       this.newcomment = cleanedBefore + inserted + after
       this.closeMentionMenu()
