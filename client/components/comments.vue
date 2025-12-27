@@ -16,7 +16,8 @@
       ref='newCommentInput'
       @keyup.native='onNewCommentKeyup'
       @click.native='onNewCommentKeyup'
-      @keydown.native='onNewCommentKeydown'
+      @keydown.native.capture='onNewCommentKeydown'
+      @input='onNewCommentInput'
     )
     //- Mention suggestions dropdown (new comment)
     v-menu(
@@ -29,8 +30,10 @@
     )
       v-list(dense)
         v-list-item(
-          v-for='user in mentionResults'
+          v-for='(user,i) in mentionResults'
           :key='user.id'
+          :input-value="i === mentionActiveIndex"
+          @mouseenter="mentionActiveIndex = i"
           @mousedown.prevent
           @click='insertMentionIntoNewComment(user)'
         )
@@ -38,7 +41,6 @@
             v-icon mdi-account-circle
           v-list-item-content
             v-list-item-title {{ user.name }}
-            //- Caution: email is often sensitive
             //- v-list-item-subtitle {{ user.email }}
     v-row.mt-2(dense, v-if='!isAuthenticated && permissions.write')
       v-col(cols='12', lg='6')
@@ -188,7 +190,8 @@ export default {
       mentionAnchor: { left: 0, top: 0 },
       mentionQuery: '',
       mentionResults: [],
-      mentionDebounce: null
+      mentionDebounce: null,
+      mentionActiveIndex: 0
     }
   },
   computed: {
@@ -196,6 +199,18 @@ export default {
     permissions: get('page/effectivePermissions@comments'),
     isAuthenticated: get('user/authenticated'),
     userDisplayName: get('user/name')
+  },
+  watch: {
+    mentionResults () {
+      this.mentionActiveIndex = 0
+      this.$nextTick(this.scrollActiveMentionIntoView)
+    },
+    mentionMenuShown (v) {
+      if (v) {
+        this.mentionActiveIndex = 0
+        this.$nextTick(this.scrollActiveMentionIntoView)
+      }
+    }
   },
   methods: {
     onIntersect (entries, observer, isIntersecting) {
@@ -532,27 +547,63 @@ export default {
      * 
      * See `user mentioning logic` section in the editor-markdown for more info
      */
-    getNewCommentTextarea () {
-      // Vuetify v-textarea exposes the real element as $refs.input
-      const cmp = this.$refs.newCommentInput
-      return (cmp && cmp.$refs && cmp.$refs.input) ? cmp.$refs.input : null
-    },
+    handleMentionKeydown (e, pickFn) {
+      if (!this.mentionMenuShown) return false
 
-    onNewCommentKeydown (e) {
-      if (e.key === 'Escape' && this.mentionMenuShown) {
+      const n = (this.mentionResults || []).length
+
+      if (e.key === 'Escape') {
         this.closeMentionMenu()
+        e.preventDefault()
         e.stopPropagation()
+        return true
       }
-    },
 
-    onNewCommentKeyup () {
+      if (!n) return false
+
+      if (e.key === 'ArrowDown') {
+        this.mentionActiveIndex = (this.mentionActiveIndex + 1) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+
+      if (e.key === 'ArrowUp') {
+        this.mentionActiveIndex = (this.mentionActiveIndex - 1 + n) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === 'Tab') {
+        // prevent newline / focus change BEFORE inserting
+        e.preventDefault()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
+        const u = this.mentionResults[this.mentionActiveIndex]
+        if (u)
+          pickFn(u)
+        return true
+      }
+
+      return false
+    },
+    scrollActiveMentionIntoView () {
+      const items = this.$refs.mentionItem
+      const el = Array.isArray(items) ? items[this.mentionActiveIndex]?.$el : null
+      if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
+    },
+    onNewCommentInput (val) {
       const ta = this.getNewCommentTextarea()
       if (!ta) return
 
-      const caret = ta.selectionStart
-      const beforeCaret = this.newcomment.slice(0, caret)
+      const text = (typeof val === 'string') ? val : this.newcomment
 
-      // last "@something" right before caret
+      const caret = ta.selectionStart
+      const beforeCaret = text.slice(0, caret)
+
       const match = /@([^\s@]*)$/.exec(beforeCaret)
       if (!match) {
         this.closeMentionMenu()
@@ -563,7 +614,15 @@ export default {
       this.updateMentionMenuPosition()
       this.fetchMentionResultsDebounced(this.mentionQuery)
     },
-
+    getNewCommentTextarea () {
+      // Vuetify v-textarea exposes the real element as $refs.input
+      const cmp = this.$refs.newCommentInput
+      return (cmp && cmp.$refs && cmp.$refs.input) ? cmp.$refs.input : null
+    },
+    onNewCommentKeydown (e) {
+      // consume Up/Down/Enter/Tab/Esc when mention menu is open
+      this.handleMentionKeydown(e, this.insertMentionIntoNewComment)
+    },
     updateMentionMenuPosition () {
       const ta = this.getNewCommentTextarea()
       if (!ta) return
@@ -575,20 +634,17 @@ export default {
       }
       this.mentionMenuShown = true
     },
-
     closeMentionMenu () {
       this.mentionMenuShown = false
       this.mentionQuery = ''
       this.mentionResults = []
     },
-
     fetchMentionResultsDebounced (query) {
       clearTimeout(this.mentionDebounce)
       this.mentionDebounce = setTimeout(() => {
         this.fetchMentionResults(query)
       }, 150)
     },
-
     async fetchMentionResults (query) {
       if (!query || query.length < 1) {
         this.mentionResults = []
@@ -616,7 +672,6 @@ export default {
         this.mentionResults = []
       }
     },
-
     insertMentionIntoNewComment (user) {
       const ta = this.getNewCommentTextarea()
       if (!ta) return
@@ -639,7 +694,6 @@ export default {
         ta.setSelectionRange(pos, pos)
       })
     }
-
   }
 }
 </script>

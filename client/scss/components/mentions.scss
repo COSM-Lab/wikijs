@@ -16,9 +16,12 @@
     pointer-events: none;
     cursor: default;
   }
-
+  
   a.is-invalid-page[href^="/user:"]{
     opacity: 1;
     text-decoration: none !important;
+  }
+  .mention-active {
+    background: rgba(255,255,255,.08);
   }
 }

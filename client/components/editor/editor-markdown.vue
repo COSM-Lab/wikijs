@@ -121,9 +121,12 @@
     )
       v-list
         v-list-item(
-          v-for='user in mentionResults'
+          v-for='(user,i) in mentionResults'
           :key='user.id'
+          :input-value="i === mentionActiveIndex"
           @click='insertMention(user)'
+          @mouseenter="mentionActiveIndex = i"
+          @mousedown.prevent
         )
           v-list-item-avatar()
             v-icon mdi-account-circle
@@ -412,7 +415,8 @@ export default {
       mentionMenuShown: false,
       mentionAnchor: { left: 0, top: 0 }, // where to show the menu
       mentionQuery: '',
-      mentionResults: []
+      mentionResults: [],
+      mentionActiveIndex: 0
     }
   },
   computed: {
@@ -428,6 +432,17 @@ export default {
     activeModal: sync('editor/activeModal')
   },
   watch: {
+    mentionResults () {
+      // whenever results refresh, highlight first item
+      this.mentionActiveIndex = 0
+      this.$nextTick(this.scrollActiveMentionIntoView)
+    },
+    mentionMenuShown (v) {
+      if (v) {
+        this.mentionActiveIndex = 0
+        this.$nextTick(this.scrollActiveMentionIntoView)
+      }
+    },
     previewShown (newValue, oldValue) {
       if (newValue && !oldValue) {
         this.$nextTick(() => {
@@ -755,6 +770,49 @@ export default {
      * included in the mentionMarkdown. Whenever the profiles and links to them are implemented,
      * just add a proper link to the mentionMarkdown const (see insertMention), and change mentions.scss.
      */
+    onEditorKeydown (cm, e) {
+      // consume Up/Down/Enter/Tab/Esc when mention menu is open
+      this.handleMentionKeydown(e, this.insertMention)
+    },
+    handleMentionKeydown (e, pickFn) {
+      if (!this.mentionMenuShown) return false
+      const n = (this.mentionResults || []).length
+      // allow Esc even if list empty
+      if (e.key === 'Escape') {
+        this.closeMentionMenu()
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (!n) return false
+      if (e.key === 'ArrowDown') {
+        this.mentionActiveIndex = (this.mentionActiveIndex + 1) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (e.key === 'ArrowUp') {
+        this.mentionActiveIndex = (this.mentionActiveIndex - 1 + n) % n
+        this.$nextTick(this.scrollActiveMentionIntoView)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const u = this.mentionResults[this.mentionActiveIndex]
+        if (u) pickFn(u)
+        e.preventDefault()
+        e.stopPropagation()
+        return true
+      }
+      return false
+    },
+    scrollActiveMentionIntoView () {
+      const items = this.$refs.mentionItem
+      const el = Array.isArray(items) ? items[this.mentionActiveIndex]?.$el : null
+      if (el?.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
+    },
     onEditorInputRead (cm, change) {
       const cursor = cm.getCursor()
       const lineText = cm.getLine(cursor.line).slice(0, cursor.ch)
@@ -870,6 +928,7 @@ export default {
       this.onCmInput(this.$store.get('editor/content'))
     })
     this.cm.on('inputRead', this.onEditorInputRead)
+    this.cm.on('keydown', this.onEditorKeydown)
     if (this.$vuetify.breakpoint.mdAndUp) {
       this.cm.setSize(null, 'calc(100vh - 112px - 24px)')
     } else {
@@ -965,6 +1024,7 @@ export default {
   },
   beforeDestroy() {
     this.$root.$off('editorInsert')
+    this.cm.off('keydown', this.onEditorKeydown)
   }
 }
 </script>
